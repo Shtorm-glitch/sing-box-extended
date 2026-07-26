@@ -44,7 +44,9 @@ func FindSDK() {
 	os.Setenv("ANDROID_SDK_HOME", androidSDKPath)
 	os.Setenv("ANDROID_NDK_HOME", androidNDKPath)
 	os.Setenv("NDK", androidNDKPath)
-	os.Setenv("PATH", os.Getenv("PATH")+":"+filepath.Join(androidNDKPath, "toolchains", "llvm", "prebuilt", runtime.GOOS+"-x86_64", "bin"))
+	// ai-generated: use the host path-list separator so Android builds work on Windows.
+	toolchainBin := filepath.Join(androidNDKPath, "toolchains", "llvm", "prebuilt", runtime.GOOS+"-x86_64", "bin")
+	os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+toolchainBin)
 }
 
 func findNDK() bool {
@@ -103,4 +105,6 @@ func FindMobile() {
 		}
 	}
 	GoBinPath = goBin
+	// ai-generated: make gobind discoverable by the gomobile child process.
+	os.Setenv("PATH", goBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
