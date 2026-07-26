@@ -16,7 +16,7 @@ The implementation is layered on existing open-source projects:
 - [openlibrecommunity/olcrtc](https://github.com/openlibrecommunity/olcrtc) is the original OLCRTC project.
 - [Shtorm-glitch/olcrtc](https://github.com/Shtorm-glitch/olcrtc), tag `v0.0.1-olcrtc.1`, provides the carrier and tunnel extensions used here.
 - [Shtorm-glitch/server-sdk-go](https://github.com/Shtorm-glitch/server-sdk-go), tag `v2.16.4-olcrtc.1`, exposes the minimal LiveKit room state required by autonomous rotation.
-- [Shtorm-glitch/sing-box-for-android](https://github.com/Shtorm-glitch/sing-box-for-android) packages this core for Android.
+- [Shtorm-glitch/proxy-box](https://github.com/Shtorm-glitch/proxy-box) packages this core for Android.
 
 This project is not an official release of SagerNet, shtorm-7, openlibrecommunity, or LiveKit.
 
