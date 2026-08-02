@@ -200,7 +200,7 @@ func (e *Endpoint) Start(stage adapter.StartStage) error {
 				return createCarrier(epoch, logicalRoom, actualRoom, false)
 			},
 			setState: e.setRotationState, presence: presenceEvents, carrier: carrierEvents,
-			random: randomDuration, now: time.Now, initialEpoch: initialState.Epoch,
+			random: randomDuration, now: time.Now, coldStartWait: connectWait, initialEpoch: initialState.Epoch,
 			onTransition: func(phase rotationPhase, epoch uint64, activeRoom, nextRoom string, delay time.Duration) {
 				e.logger.InfoContext(controllerCtx, fmt.Sprintf(
 					"OLCRTC autonomous rotation epoch=%d phase=%s active_room=%s next_room=%s delay=%s",

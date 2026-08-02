@@ -20,7 +20,7 @@ func validOptions() option.OLCRTCOptions {
 	}
 }
 
-// ai-generated: lock the agreed autonomous defaults, including randomized 12-17 minute draining.
+// ai-generated: lock the agreed autonomous defaults, including randomized 2-30 second draining.
 func TestAutonomousRotationTimingDefaults(t *testing.T) {
 	t.Parallel()
 	rotation := *validRotatingOptions().Rotation
@@ -28,7 +28,7 @@ func TestAutonomousRotationTimingDefaults(t *testing.T) {
 	graceMin, graceMax, retryMin, retryMax, drainMin, drainMax := autonomousRotationTiming(rotation)
 	if graceMin != 5*time.Second || graceMax != 5*time.Second ||
 		retryMin != 2*time.Minute || retryMax != 7*time.Minute ||
-		drainMin != 12*time.Minute || drainMax != 17*time.Minute {
+		drainMin != 2*time.Second || drainMax != 30*time.Second {
 		t.Fatalf("unexpected defaults: %s %s %s %s %s %s", graceMin, graceMax, retryMin, retryMax, drainMin, drainMax)
 	}
 }

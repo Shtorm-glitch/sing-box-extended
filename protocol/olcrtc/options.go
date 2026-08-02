@@ -78,11 +78,11 @@ func validateRotationOptions(options option.OLCRTCOptions, server bool) error {
 	return nil
 }
 
-// ai-generated: autonomous rotation defaults agreed for owner absence and bounded draining.
+// ai-generated: autonomous rotation defaults keep stale carriers short-lived while allowing graceful TCP closure.
 func autonomousRotationTiming(rotation option.OLCRTCRotationOptions) (time.Duration, time.Duration, time.Duration, time.Duration, time.Duration, time.Duration) {
 	graceMin, graceMax := durationRange(rotation.OwnerGraceMin, rotation.OwnerGraceMax, 5*time.Second, 5*time.Second)
 	retryMin, retryMax := durationRange(rotation.RetryMin, rotation.RetryMax, 2*time.Minute, 7*time.Minute)
-	drainMin, drainMax := durationRange(rotation.DrainMin, rotation.DrainMax, 12*time.Minute, 17*time.Minute)
+	drainMin, drainMax := durationRange(rotation.DrainMin, rotation.DrainMax, 2*time.Second, 30*time.Second)
 	return graceMin, graceMax, retryMin, retryMax, drainMin, drainMax
 }
 

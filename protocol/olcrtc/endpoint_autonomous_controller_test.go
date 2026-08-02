@@ -60,7 +60,7 @@ func TestEndpointAutonomousControllerSwitchesAfterReady(t *testing.T) {
 		if state.ActiveRoom != "first" || state.NextRoom != "second" {
 			t.Fatalf("state rooms = %s -> %s", state.ActiveRoom, state.NextRoom)
 		}
-		if got := state.DrainDeadline.Sub(state.IssuedAt); got != 12*time.Minute {
+		if got := state.DrainDeadline.Sub(state.IssuedAt); got != 2*time.Second {
 			t.Fatalf("drain duration = %s", got)
 		}
 		if !manager.allowNew(next) || manager.allowNew(initial) {
@@ -112,5 +112,82 @@ func TestEndpointAutonomousControllerCancelsProbeWhenOwnerReturns(t *testing.T) 
 	time.Sleep(10 * time.Millisecond)
 	if manager.hasPrepared() {
 		t.Fatal("prepared carrier remained after owner returned")
+	}
+}
+
+// ai-generated: verify cold start probes the next room without a prior owner event.
+func TestEndpointAutonomousControllerProbesNextRoomOnColdStart(t *testing.T) {
+	t.Parallel()
+	manager := newEndpointCarrierManager()
+	initial, err := manager.installInitial(0, "first", func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	presence := make(chan endpointPresenceEvent, 1)
+	carrier := make(chan endpointCarrierEvent, 1)
+	created := make(chan string, 1)
+	rotation := *validRotatingOptions().Rotation
+	rotation.StateURL = ""
+	rotation.Rooms[0].Name = "first"
+	rotation.Rooms[1].Name = "second"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	controller := &endpointAutonomousController{
+		manager: manager, rotation: rotation, presence: presence, carrier: carrier,
+		create: func(_ context.Context, _ uint64, room, _ string) error {
+			_, createErr := manager.prepare(1, room, func() {})
+			if createErr == nil {
+				created <- room
+			}
+			return createErr
+		},
+		setState:      func(rotationState) { t.Error("unexpected switch") },
+		random:        func(minimum, _ time.Duration) time.Duration { return minimum },
+		now:           time.Now,
+		coldStartWait: time.Millisecond,
+	}
+	go controller.run(ctx, initial)
+	select {
+	case room := <-created:
+		if room != "second" {
+			t.Fatalf("created room = %s", room)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("next room was not probed on cold start")
+	}
+}
+
+// ai-generated: verify an initial owner cancels the cold-start room probe.
+func TestEndpointAutonomousControllerCancelsColdStartProbeWhenOwnerAppears(t *testing.T) {
+	t.Parallel()
+	manager := newEndpointCarrierManager()
+	initial, err := manager.installInitial(0, "first", func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	presence := make(chan endpointPresenceEvent, 1)
+	carrier := make(chan endpointCarrierEvent, 1)
+	created := make(chan struct{}, 1)
+	rotation := *validRotatingOptions().Rotation
+	rotation.StateURL = ""
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	controller := &endpointAutonomousController{
+		manager: manager, rotation: rotation, presence: presence, carrier: carrier,
+		create: func(context.Context, uint64, string, string) error {
+			created <- struct{}{}
+			return nil
+		},
+		setState:      func(rotationState) { t.Error("unexpected switch") },
+		random:        func(minimum, _ time.Duration) time.Duration { return minimum },
+		now:           time.Now,
+		coldStartWait: 50 * time.Millisecond,
+	}
+	go controller.run(ctx, initial)
+	presence <- endpointPresenceEvent{slot: initial, identity: "owner", name: "owner", owner: true, present: true}
+	select {
+	case <-created:
+		t.Fatal("next room was probed after initial owner appeared")
+	case <-time.After(100 * time.Millisecond):
 	}
 }

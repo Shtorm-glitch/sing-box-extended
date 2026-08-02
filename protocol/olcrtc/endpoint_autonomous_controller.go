@@ -29,16 +29,17 @@ type endpointCarrierEvent struct {
 
 // ai-generated: coordinate room probing from owner presence without external rotation state.
 type endpointAutonomousController struct {
-	manager      *endpointCarrierManager
-	rotation     option.OLCRTCRotationOptions
-	create       endpointCarrierFactory
-	setState     func(rotationState)
-	presence     <-chan endpointPresenceEvent
-	carrier      <-chan endpointCarrierEvent
-	random       func(time.Duration, time.Duration) time.Duration
-	now          func() time.Time
-	initialEpoch uint64
-	onTransition func(rotationPhase, uint64, string, string, time.Duration)
+	manager       *endpointCarrierManager
+	rotation      option.OLCRTCRotationOptions
+	create        endpointCarrierFactory
+	setState      func(rotationState)
+	presence      <-chan endpointPresenceEvent
+	carrier       <-chan endpointCarrierEvent
+	random        func(time.Duration, time.Duration) time.Duration
+	now           func() time.Time
+	coldStartWait time.Duration
+	initialEpoch  uint64
+	onTransition  func(rotationPhase, uint64, string, string, time.Duration)
 }
 
 // ai-generated: observe the active owner, probe the next room, then make-before-break.
@@ -74,6 +75,9 @@ func (c *endpointAutonomousController) run(ctx context.Context, initial *endpoin
 	}
 
 	graceMin, graceMax, retryMin, retryMax, drainMin, drainMax := autonomousRotationTiming(c.rotation)
+	if c.coldStartWait > 0 {
+		schedule(c.coldStartWait, c.coldStartWait)
+	}
 	defer stopTimer()
 	for {
 		select {
