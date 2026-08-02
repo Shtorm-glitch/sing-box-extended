@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestRunEndpointSupervisorStopsAfterAttemptLimit(t *testing.T) {
@@ -39,6 +41,35 @@ func TestRunEndpointSupervisorStopsOnCancellation(t *testing.T) {
 	}
 	if attempts != 1 {
 		t.Fatalf("attempts = %d, want 1", attempts)
+	}
+}
+
+// ai-generated: verify the first unavailable active room is reported before background recovery.
+func TestRunAutonomousInitialCarrierReportsFirstFailure(t *testing.T) {
+	t.Parallel()
+	manager := newEndpointCarrierManager()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	slot, err := manager.installInitial(1, "first", cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan endpointCarrierEvent, 1)
+	var calls atomic.Int32
+	go runAutonomousInitialCarrier(ctx, slot, func(runCtx context.Context) error {
+		if calls.Add(1) == 1 {
+			return errors.New("unavailable")
+		}
+		<-runCtx.Done()
+		return runCtx.Err()
+	}, manager, events, nil)
+	select {
+	case event := <-events:
+		if event.slot != slot || !event.failed {
+			t.Fatalf("unexpected event: %+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("initial carrier failure was not reported")
 	}
 }
 

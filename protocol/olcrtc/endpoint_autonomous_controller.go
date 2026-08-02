@@ -29,17 +29,17 @@ type endpointCarrierEvent struct {
 
 // ai-generated: coordinate room probing from owner presence without external rotation state.
 type endpointAutonomousController struct {
-	manager       *endpointCarrierManager
-	rotation      option.OLCRTCRotationOptions
-	create        endpointCarrierFactory
-	setState      func(rotationState)
-	presence      <-chan endpointPresenceEvent
-	carrier       <-chan endpointCarrierEvent
-	random        func(time.Duration, time.Duration) time.Duration
-	now           func() time.Time
-	coldStartWait time.Duration
-	initialEpoch  uint64
-	onTransition  func(rotationPhase, uint64, string, string, time.Duration)
+	manager      *endpointCarrierManager
+	rotation     option.OLCRTCRotationOptions
+	create       endpointCarrierFactory
+	setState     func(rotationState)
+	presence     <-chan endpointPresenceEvent
+	carrier      <-chan endpointCarrierEvent
+	random       func(time.Duration, time.Duration) time.Duration
+	now          func() time.Time
+	ownerWait    time.Duration
+	initialEpoch uint64
+	onTransition func(rotationPhase, uint64, string, string, time.Duration)
 }
 
 // ai-generated: observe the active owner, probe the next room, then make-before-break.
@@ -52,6 +52,8 @@ func (c *endpointAutonomousController) run(ctx context.Context, initial *endpoin
 	ownerSeenBySlot := make(map[*endpointCarrierSlot]bool)
 	var timer *time.Timer
 	var timerC <-chan time.Time
+	var ownerTimer *time.Timer
+	var ownerTimerC <-chan time.Time
 	probing := false
 	var probingSlot *endpointCarrierSlot
 
@@ -64,6 +66,20 @@ func (c *endpointAutonomousController) run(ctx context.Context, initial *endpoin
 		}
 		timerC = nil
 	}
+	stopOwnerTimer := func() {
+		if ownerTimer != nil && !ownerTimer.Stop() {
+			select {
+			case <-ownerTimer.C:
+			default:
+			}
+		}
+		ownerTimerC = nil
+	}
+	scheduleOwnerObservation := func() {
+		stopOwnerTimer()
+		ownerTimer = time.NewTimer(c.ownerWait)
+		ownerTimerC = ownerTimer.C
+	}
 	schedule := func(minimum, maximum time.Duration) {
 		stopTimer()
 		delay := c.random(minimum, maximum)
@@ -75,10 +91,10 @@ func (c *endpointAutonomousController) run(ctx context.Context, initial *endpoin
 	}
 
 	graceMin, graceMax, retryMin, retryMax, drainMin, drainMax := autonomousRotationTiming(c.rotation)
-	if c.coldStartWait > 0 {
-		schedule(c.coldStartWait, c.coldStartWait)
-	}
-	defer stopTimer()
+	defer func() {
+		stopTimer()
+		stopOwnerTimer()
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -99,6 +115,7 @@ func (c *endpointAutonomousController) run(ctx context.Context, initial *endpoin
 				owners[event.identity] = struct{}{}
 				ownerSeenBySlot[event.slot] = true
 				if event.slot == active {
+					stopOwnerTimer()
 					stopTimer()
 					if probing {
 						c.manager.cancelPrepared()
@@ -110,6 +127,12 @@ func (c *endpointAutonomousController) run(ctx context.Context, initial *endpoin
 			}
 			delete(owners, event.identity)
 			if event.slot == active && ownerSeenBySlot[active] && len(owners) == 0 && !probing && timerC == nil {
+				schedule(graceMin, graceMax)
+			}
+		case <-ownerTimerC:
+			ownerTimerC = nil
+			if len(ownersBySlot[active]) == 0 && !probing && timerC == nil {
+				ownerSeenBySlot[active] = true
 				schedule(graceMin, graceMax)
 			}
 		case <-timerC:
@@ -126,13 +149,34 @@ func (c *endpointAutonomousController) run(ctx context.Context, initial *endpoin
 			}
 			probingSlot = c.manager.preparedSlot()
 		case event := <-c.carrier:
+			if event.slot == active {
+				if event.failed && !probing && timerC == nil {
+					probing = true
+					next := 1 - activeIndex
+					if err := c.create(ctx, epoch+1, c.rotation.Rooms[next].Name, c.rotation.Rooms[next].Room); err != nil {
+						probing = false
+						schedule(5*time.Second, 5*time.Second)
+						continue
+					}
+					probingSlot = c.manager.preparedSlot()
+					continue
+				}
+				if event.ready && !ownerSeenBySlot[active] && c.ownerWait > 0 {
+					scheduleOwnerObservation()
+				}
+				continue
+			}
 			if !probing || event.slot != probingSlot {
 				continue
 			}
 			if event.failed {
 				probing = false
 				probingSlot = nil
-				schedule(retryMin, retryMax)
+				if c.manager.slotReady(active) {
+					schedule(retryMin, retryMax)
+				} else {
+					schedule(5*time.Second, 5*time.Second)
+				}
 				continue
 			}
 			if !event.ready {
@@ -158,6 +202,7 @@ func (c *endpointAutonomousController) run(ctx context.Context, initial *endpoin
 			active = event.slot
 			activeIndex = next
 			epoch++
+			stopOwnerTimer()
 			delete(ownersBySlot, oldActive)
 			delete(ownerSeenBySlot, oldActive)
 			probing = false

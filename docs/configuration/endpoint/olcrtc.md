@@ -28,7 +28,7 @@ The next carrier is established before the old carrier is drained. Once the new 
 
 If the next room cannot be joined, the current room remains active for both existing and new connections. Retry delay is randomized between 2 and 7 minutes. Recovery state is maintained per carrier, and epoch plus room-session identifiers prevent stale events from changing current state.
 
-On autonomous cold start, the server checks the ordered rooms sequentially. It starts with the first room and waits for `connect_wait`. If no owner appears, it prepares the second room. Owner presence in the first room cancels that probe. Once the second carrier becomes ready, the normal make-before-break transition and drain rules apply.
+On autonomous cold start, an explicit connection failure in the first room starts an immediate probe of the second room. If the server joins the first room, it keeps that carrier active and observes owner presence for 10 seconds. No owner after that window enters the normal owner-loss path, including its 5-second grace period before probing the next room. If neither room is available, probes repeat after 5 seconds. Once the second carrier becomes ready, the normal make-before-break transition and drain rules apply.
 
 ## Android routing note
 

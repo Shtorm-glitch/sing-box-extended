@@ -174,7 +174,9 @@ func (e *Endpoint) Start(stage adapter.StartStage) error {
 		}
 		run := func(ctx context.Context) error { return tunnel.New(serverConfig).Run(ctx) }
 		report := func(err error) { e.logger.ErrorContext(runCtx, err) }
-		if autonomous && !initial {
+		if autonomous && initial {
+			go runAutonomousInitialCarrier(runCtx, slot, run, e.carriers, carrierEvents, report)
+		} else if autonomous {
 			go runAutonomousPreparedCarrier(runCtx, slot, run, e.carriers, carrierEvents, report)
 		} else {
 			go runEndpointCarrier(runCtx, run, report)
@@ -200,7 +202,7 @@ func (e *Endpoint) Start(stage adapter.StartStage) error {
 				return createCarrier(epoch, logicalRoom, actualRoom, false)
 			},
 			setState: e.setRotationState, presence: presenceEvents, carrier: carrierEvents,
-			random: randomDuration, now: time.Now, coldStartWait: connectWait, initialEpoch: initialState.Epoch,
+			random: randomDuration, now: time.Now, ownerWait: 10 * time.Second, initialEpoch: initialState.Epoch,
 			onTransition: func(phase rotationPhase, epoch uint64, activeRoom, nextRoom string, delay time.Duration) {
 				e.logger.InfoContext(controllerCtx, fmt.Sprintf(
 					"OLCRTC autonomous rotation epoch=%d phase=%s active_room=%s next_room=%s delay=%s",
@@ -253,6 +255,31 @@ func (e *Endpoint) Start(stage adapter.StartStage) error {
 		go controller.run(controllerCtx)
 	}
 	return nil
+}
+
+// ai-generated: report the first unavailable-room failure, then retain normal active-carrier recovery.
+func runAutonomousInitialCarrier(
+	ctx context.Context,
+	slot *endpointCarrierSlot,
+	run func(context.Context) error,
+	manager *endpointCarrierManager,
+	events chan<- endpointCarrierEvent,
+	report func(error),
+) {
+	err := run(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	if !manager.slotReady(slot) {
+		select {
+		case events <- endpointCarrierEvent{slot: slot, failed: true}:
+		default:
+		}
+		if report != nil {
+			report(err)
+		}
+	}
+	runEndpointCarrier(ctx, run, report)
 }
 
 // ai-generated: recreate only one failed endpoint carrier in bounded ten-attempt batches.
