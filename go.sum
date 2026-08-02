@@ -26,6 +26,8 @@ github.com/OneOfOne/xxhash v1.2.8 h1:31czK/TI9sNkxIKfaUfGlU47BAxQ0ztGgd9vPyqimf8
 github.com/OneOfOne/xxhash v1.2.8/go.mod h1:eZbhyaAYD41SGSSsnmcpxVoRiQ/MPUTjUdIIOT9Um7Q=
 github.com/Shtorm-glitch/olcrtc v0.0.1-olcrtc.1 h1:l/d7cA8ZyT81g7sh2jshZpdB5lU/6I4YfOAceDF29tQ=
 github.com/Shtorm-glitch/olcrtc v0.0.1-olcrtc.1/go.mod h1:uISYZeCzmQY8lT7vLl+vN2pBuWe0RnAvY0PtIgY25GU=
+github.com/Shtorm-glitch/olcrtc v0.0.1-olcrtc.2 h1:cs6KwSljRLvu1INNc+15XuEq3l6dQNFNaslCetdctGQ=
+github.com/Shtorm-glitch/olcrtc v0.0.1-olcrtc.2/go.mod h1:PRiOa10BSOJgfGuPYATlXAAh+JKSAfZE1nbrgBj1Pvg=
 github.com/Shtorm-glitch/server-sdk-go/v2 v2.16.4-olcrtc.1 h1:J2F//5enXJMnEZ/RoUzApBEmSSrxCr/HTSK9lJIX13w=
 github.com/Shtorm-glitch/server-sdk-go/v2 v2.16.4-olcrtc.1/go.mod h1:1+duFCDFpAvHqZ6mHQe7IwjecLIBFv/keJcexuFhD+0=
 github.com/ajg/form v1.5.1 h1:t9c7v8JUKu/XxOGBU0yjNpaMloxGEJhUkqFRq0ibGeU=

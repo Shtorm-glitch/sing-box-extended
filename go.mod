@@ -287,6 +287,6 @@ replace github.com/Diniboy1123/connect-ip-go => github.com/shtorm-7/connect-ip-g
 
 replace github.com/shtorm-7/go-cache/v2 => github.com/shtorm-7/go-cache/v2 v2.1.0-extended-1.1.0
 
-replace github.com/openlibrecommunity/olcrtc => github.com/Shtorm-glitch/olcrtc v0.0.1-olcrtc.1
+replace github.com/openlibrecommunity/olcrtc => github.com/Shtorm-glitch/olcrtc v0.0.1-olcrtc.2
 
 replace github.com/livekit/server-sdk-go/v2 => github.com/Shtorm-glitch/server-sdk-go/v2 v2.16.4-olcrtc.1
