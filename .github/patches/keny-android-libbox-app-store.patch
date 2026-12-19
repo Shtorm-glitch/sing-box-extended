@@ -1,0 +1,9 @@
+diff --git a/sing-box-for-android/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt b/sing-box-for-android/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
+--- a/sing-box-for-android/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
++++ b/sing-box-for-android/app/src/main/java/io/nekohasekai/sfa/bg/PlatformInterfaceWrapper.kt
+@@ -35,3 +35,5 @@
+ interface PlatformInterfaceWrapper : PlatformInterface {
++    override fun underAppStore(): Boolean = false
++
+     override fun bindInterfaceControl(fd: Int, interfaceName: String) {
+         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) error("interface binding requires Android 6")
