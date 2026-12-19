@@ -754,7 +754,6 @@ func (b *Bridge) initRelay() {
 	}
 	relay.OnConnected = func(tun tunnel.DataTunnel) {
 		if b.activeBridge != nil {
-			b.activeBridge.Reset()
 			b.activeBridge.SwapTunnel(tun)
 		} else {
 			bridgeReadBuf := telemostBridgeReadBuffer(tun, b.readBuf)
