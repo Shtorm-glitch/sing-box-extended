@@ -30,12 +30,13 @@ const (
 )
 
 type VP8DataTunnel struct {
-	track     *webrtc.TrackLocalStaticSample
-	logger    logger.ContextLogger
-	obf       *tunnel.TunnelObfuscator
-	stopCh    chan struct{}
-	sendQueue chan []byte
-	cfgChan   chan struct{}
+	track      *webrtc.TrackLocalStaticSample
+	logger     logger.ContextLogger
+	obf        *tunnel.TunnelObfuscator
+	stopCh     chan struct{}
+	sendQueue  chan []byte
+	cfgChan    chan struct{}
+	keyframeCh chan struct{}
 
 	stopOnce sync.Once
 	running  atomic.Bool
@@ -77,6 +78,7 @@ func NewVP8DataTunnelWithQueue(track *webrtc.TrackLocalStaticSample, obf *tunnel
 		stopCh:          make(chan struct{}),
 		sendQueue:       make(chan []byte, queueDepth),
 		cfgChan:         make(chan struct{}, 1),
+		keyframeCh:      make(chan struct{}, 1),
 		fps:             defaultVP8FPS,
 		batch:           defaultVP8Batch,
 		keepaliveMin:    keepaliveIdleMin,
@@ -235,6 +237,19 @@ func pacedBatchFor(batch int) int {
 	return common.IntInRange(floor, batch)
 }
 
+// RequestKeyframe coalesces RTCP feedback and leaves writes to the paced writer.
+func (t *VP8DataTunnel) RequestKeyframe() {
+	select {
+	case <-t.stopCh:
+		return
+	default:
+	}
+	select {
+	case t.keyframeCh <- struct{}{}:
+	default:
+	}
+}
+
 func (t *VP8DataTunnel) writerLoop() {
 	for {
 		fps, batch := t.currentRate()
@@ -298,6 +313,8 @@ func (t *VP8DataTunnel) writerLoop() {
 					return
 				case <-t.cfgChan:
 					reconfigure = true
+				case <-t.keyframeCh:
+					emit(t.obf.EncodeKeepalive(0), true)
 				case <-drift.C:
 					repace()
 				case <-ticker.C:
@@ -329,6 +346,8 @@ func (t *VP8DataTunnel) writerLoop() {
 				return
 			case <-t.cfgChan:
 				reconfigure = true
+			case <-t.keyframeCh:
+				emit(t.obf.EncodeKeepalive(0), true)
 			case <-drift.C:
 				repace()
 			case data := <-t.sendQueue:

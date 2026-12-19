@@ -1,8 +1,10 @@
 package telemost
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -40,6 +42,8 @@ type ConnInfo struct {
 }
 
 type Bridge struct {
+	ctx          context.Context
+	httpClient   *http.Client
 	dnsRouter    adapter.DNSRouter
 	mu           sync.Mutex
 	ws           *websocket.Conn
@@ -67,7 +71,18 @@ type Bridge struct {
 }
 
 func tmRequest(dialer N.Dialer, method, path string, body any, cookieStr string, cfg TelemostConfig) ([]byte, int, error) {
-	c := Client{HTTP: common.HttpClient(dialer), Cookie: cookieStr, AppVersion: cfg.AppVersion, InstanceID: clientInstanceID}
+	httpClient := common.HttpClient(dialer)
+	httpClient.Timeout = 30 * time.Second
+	defer httpClient.CloseIdleConnections()
+	c := Client{HTTP: httpClient, Cookie: cookieStr, AppVersion: cfg.AppVersion, InstanceID: clientInstanceID}
+	return c.Do(method, path, body)
+}
+
+func (b *Bridge) request(method, path string, body any) ([]byte, int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	c := Client{HTTP: b.httpClient, Cookie: b.cookieStr, AppVersion: b.config.AppVersion, InstanceID: clientInstanceID}
 	return c.Do(method, path, body)
 }
 
@@ -553,7 +568,10 @@ func (b *Bridge) parseICEServers(sh map[string]any) {
 }
 
 func (b *Bridge) requestStates() error {
-	c := Client{HTTP: common.HttpClient(b.dialer), Cookie: b.cookieStr, AppVersion: b.config.AppVersion, InstanceID: clientInstanceID}
+	if err := b.ctx.Err(); err != nil {
+		return err
+	}
+	c := Client{HTTP: b.httpClient, Cookie: b.cookieStr, AppVersion: b.config.AppVersion, InstanceID: clientInstanceID}
 	return c.RequestStates(b.connInfo.ConferenceURI, b.connInfo.PeerID)
 }
 
@@ -654,8 +672,7 @@ func (b *Bridge) kickStaleSelves() {
 func (b *Bridge) kickPeer(peerID string) error {
 	confURL := url.QueryEscape(b.connInfo.ConferenceURI)
 	b.logger.Debug(fmt.Sprintf("[tm-ws] Kicking %s", peerID))
-	body, status, err := tmRequest(b.dialer, "POST", "/conferences/"+confURL+"/commands/kick?peer_id="+url.QueryEscape(peerID)+"&with_ban=false",
-		nil, b.cookieStr, b.config)
+	body, status, err := b.request("POST", "/conferences/"+confURL+"/commands/kick?peer_id="+url.QueryEscape(peerID)+"&with_ban=false", nil)
 	if err != nil {
 		return err
 	}
@@ -667,7 +684,7 @@ func (b *Bridge) kickPeer(peerID string) error {
 
 func (b *Bridge) pollAndAdmit() {
 	confURL := url.QueryEscape(b.connInfo.ConferenceURI)
-	r, status, err := tmRequest(b.dialer, "GET", "/conferences/"+confURL+"/waiting-rooms/peers", nil, b.cookieStr, b.config)
+	r, status, err := b.request("GET", "/conferences/"+confURL+"/waiting-rooms/peers", nil)
 	if err != nil || status != 200 {
 		return
 	}
@@ -712,8 +729,7 @@ func (b *Bridge) pollAndAdmit() {
 	}
 	p := resp.Peers[0]
 	b.logger.Debug(fmt.Sprintf("[tm-ws] Admitting %s (%s)", p.State.DisplayName, p.PeerID))
-	tmRequest(b.dialer, "PUT", "/conferences/"+confURL+"/commands/admit?peer_id="+url.QueryEscape(p.PeerID),
-		nil, b.cookieStr, b.config)
+	b.request("PUT", "/conferences/"+confURL+"/commands/admit?peer_id="+url.QueryEscape(p.PeerID), nil)
 }
 
 func (b *Bridge) initRelay() {
@@ -739,8 +755,11 @@ func (b *Bridge) initRelay() {
 	relay.OnConnected = func(tun tunnel.DataTunnel) {
 		if b.activeBridge != nil {
 			b.activeBridge.Reset()
+			b.activeBridge.SwapTunnel(tun)
+		} else {
+			bridgeReadBuf := telemostBridgeReadBuffer(tun, b.readBuf)
+			b.activeBridge = tunnel.NewRelayBridge(tun, "creator", bridgeReadBuf, b.dialer, b.logger)
 		}
-		b.activeBridge = tunnel.NewRelayBridge(tun, "creator", common.VP8BufSize, b.dialer, b.logger)
 		b.activeBridge.SetOnPeerConfig(func(fps, batch, trackCount int) {
 			if trackCount >= 2 {
 				b.enableScreenshare()

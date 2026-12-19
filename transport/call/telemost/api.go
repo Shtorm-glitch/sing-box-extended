@@ -145,7 +145,7 @@ func (c *Client) RequestStates(joinURI, peerID string) error {
 	return nil
 }
 
-func NewAPI(dialer N.Dialer, dnsRouter adapter.DNSRouter, configure func(*webrtc.SettingEngine)) (*webrtc.API, error) {
+func NewAPI(dialer N.Dialer, dnsRouter adapter.DNSRouter, configure func(*webrtc.SettingEngine), keyframeRequests ...*KeyframeRequestInterceptor) (*webrtc.API, error) {
 	mediaEngine := &webrtc.MediaEngine{}
 	if err := mediaEngine.RegisterDefaultCodecs(); err != nil {
 		return nil, err
@@ -156,6 +156,11 @@ func NewAPI(dialer N.Dialer, dnsRouter adapter.DNSRouter, configure func(*webrtc
 	registry := &interceptor.Registry{}
 	if err := webrtc.RegisterDefaultInterceptors(mediaEngine, registry); err != nil {
 		return nil, err
+	}
+	for _, requests := range keyframeRequests {
+		if requests != nil {
+			registry.Add(requests)
+		}
 	}
 	return headlessapi.WebRTCAPI(
 		headlessapi.Options{
@@ -170,8 +175,8 @@ func NewAPI(dialer N.Dialer, dnsRouter adapter.DNSRouter, configure func(*webrtc
 	)
 }
 
-func NewPeerConnection(config webrtc.Configuration, dialer N.Dialer, dnsRouter adapter.DNSRouter) (*webrtc.PeerConnection, error) {
-	api, err := NewAPI(dialer, dnsRouter, nil)
+func NewPeerConnection(config webrtc.Configuration, dialer N.Dialer, dnsRouter adapter.DNSRouter, keyframeRequests ...*KeyframeRequestInterceptor) (*webrtc.PeerConnection, error) {
+	api, err := NewAPI(dialer, dnsRouter, nil, keyframeRequests...)
 	if err != nil {
 		return nil, err
 	}

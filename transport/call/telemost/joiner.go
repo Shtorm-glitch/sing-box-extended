@@ -418,13 +418,13 @@ func (j *TelemostJoiner) sendICE(cand *webrtc.ICECandidate, target string, pcSeq
 func (j *TelemostJoiner) initPC() {
 	config := webrtc.Configuration{ICEServers: j.iceServers}
 
-	newAPI := func() (*webrtc.API, error) {
+	newAPI := func(requests ...*KeyframeRequestInterceptor) (*webrtc.API, error) {
 		return NewAPI(j.dialer, j.dnsRouter, func(settingEngine *webrtc.SettingEngine) {
 			settingEngine.DetachDataChannels()
 			if j.PCConfig != nil {
 				j.PCConfig.ConfigureSettingEngine(settingEngine)
 			}
-		})
+		}, requests...)
 	}
 
 	subAPI, err := newAPI()
@@ -453,13 +453,14 @@ func (j *TelemostJoiner) initPC() {
 	})
 	subPC.OnTrack(func(track *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
 		j.logger.Debug(fmt.Sprintf("telemost-joiner: sub remote track: %s", track.Codec().MimeType))
-		go j.ReadTrackFn(track, func(frame []byte) {
+		go common.ReadOrderedTrack(track, func(frame []byte) {
 			if j.vp8tunnel != nil {
 				j.vp8tunnel.HandleFrame(frame)
 			}
 		}, j.logger, "telemost-joiner")
 	})
-	pubAPI, err := newAPI()
+	keyframeRequests := NewKeyframeRequestInterceptor()
+	pubAPI, err := newAPI(keyframeRequests)
 	if err != nil {
 		j.logger.Error(fmt.Sprintf("telemost-joiner: ERROR: create publisher webrtc API: %v", err))
 		return
@@ -489,6 +490,8 @@ func (j *TelemostJoiner) initPC() {
 			j.logger.Info("telemost-joiner: === VP8 TUNNEL CONNECTED ===")
 			j.vp8tunnel = rtc.NewVP8DataTunnel(j.sampleTrack, j.obf, j.logger)
 			vp8tun := j.vp8tunnel
+			keyframeRequests.SetHandler(vp8tun.RequestKeyframe)
+			vp8tun.RequestKeyframe()
 			vp8tun.Start(j.vp8FPS, j.vp8Batch)
 			var active tunnel.DataTunnel = vp8tun
 			if j.reliable {

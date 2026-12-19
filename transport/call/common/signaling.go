@@ -2,6 +2,7 @@ package common
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/sagernet/sing/common/logger"
 
@@ -97,5 +98,78 @@ func ReadTrack(track *webrtc.TrackRemote, handler func([]byte), logger logger.Co
 		}
 		frameBuf = frameBuf[:0]
 		frameValid = false
+	}
+}
+
+// ReadOrderedTrack is used by Telemost only; other providers keep ReadTrack.
+func ReadOrderedTrack(track *webrtc.TrackRemote, handler func([]byte), logger logger.ContextLogger, prefix string) {
+	ReadOrderedTrackWithBuffer(track, handler, logger, prefix, RTPBufSize)
+}
+
+func ReadOrderedTrackWithBuffer(track *webrtc.TrackRemote, handler func([]byte), logger logger.ContextLogger, prefix string, bufSize int) {
+	if track.Codec().MimeType != webrtc.MimeTypeVP8 {
+		buf := make([]byte, UDPBufSize)
+		for {
+			if _, _, err := track.Read(buf); err != nil {
+				return
+			}
+		}
+	}
+	var vp8Pkt codecs.VP8Packet
+	reorder := newRTPReorderer()
+	var frameBuf []byte
+	var lastSeq uint16
+	var haveLastSeq bool
+	frameValid := false
+	recvCount := 0
+	if bufSize <= 0 {
+		bufSize = RTPBufSize
+	}
+	buf := make([]byte, bufSize)
+	for {
+		n, _, err := track.Read(buf)
+		if err != nil {
+			return
+		}
+		packet := &rtp.Packet{}
+		if packet.Unmarshal(append([]byte(nil), buf[:n]...)) != nil {
+			continue
+		}
+		for _, pkt := range reorder.push(packet, time.Now()) {
+			if haveLastSeq && pkt.SequenceNumber != lastSeq+1 {
+				frameValid = false
+				frameBuf = frameBuf[:0]
+			}
+			lastSeq = pkt.SequenceNumber
+			haveLastSeq = true
+			vp8Payload, err := vp8Pkt.Unmarshal(pkt.Payload)
+			if err != nil {
+				frameValid = false
+				frameBuf = frameBuf[:0]
+				continue
+			}
+			if vp8Pkt.S == 1 {
+				frameBuf = frameBuf[:0]
+				frameValid = true
+			}
+			if !frameValid {
+				continue
+			}
+			frameBuf = append(frameBuf, vp8Payload...)
+			if !pkt.Marker {
+				continue
+			}
+			recvCount++
+			if recvCount <= 3 || recvCount%200 == 0 {
+				logger.Debug(fmt.Sprintf("%s: recv vp8 frame #%d %d bytes", prefix, recvCount, len(frameBuf)))
+			}
+			if handler != nil {
+				frame := make([]byte, len(frameBuf))
+				copy(frame, frameBuf)
+				handler(frame)
+			}
+			frameBuf = frameBuf[:0]
+			frameValid = false
+		}
 	}
 }

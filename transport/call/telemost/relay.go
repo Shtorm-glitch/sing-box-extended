@@ -2,7 +2,9 @@ package telemost
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/transport/call/common"
@@ -13,15 +15,24 @@ import (
 
 	"github.com/kulikov0/headless-client/webrtc"
 	"github.com/pion/rtp"
-	"github.com/pion/rtp/codecs"
 )
 
 const (
-	sharingRTPMTU     = 1200
-	sharingVP8PT      = 96
-	sharingClockRate  = 90000
-	sharingStreamSSRC = 0x1a2b3c4d
-	defaultSharingFPS = 24
+	sharingRTPMTU                   = 1000
+	sharingVP8PT                    = 96
+	sharingClockRate                = 90000
+	sharingTransportSeqExtID        = 1
+	sharingVP8HeaderDefaultSize     = 1
+	sharingVP8MetaReserve           = 1
+	sharingVP8Extended              = 0x80
+	sharingVP8StartOfPartition      = 0x10
+	sharingVP8ExtensionFields       = 0xE0
+	sharingVP8LongPictureID         = 0x80
+	sharingVP8PictureIDMask         = 0x7FFF
+	sharingVP8BaseTemporalLayer     = 0
+	sharingVP8ShortPictureIDReserve = 2
+	sharingVP8LongPictureIDReserve  = 3
+	sharingVP8PictureIDLimit        = 0x80
 )
 
 type SFURelay struct {
@@ -54,10 +65,14 @@ type SFURelay struct {
 }
 
 type sharingDCSink struct {
-	dc         *webrtc.DataChannel
-	mu         sync.Mutex
-	packetizer rtp.Packetizer
-	samples    uint32
+	dc            *webrtc.DataChannel
+	mu            sync.Mutex
+	ssrc          uint32
+	sequence      uint16
+	baseTimestamp uint32
+	pictureID     uint16
+	tl0PicIdx     uint8
+	startedAt     time.Time
 }
 
 func (r *SFURelay) SetObfuscator(o *tunnel.TunnelObfuscator) { r.obf = o }
@@ -66,31 +81,74 @@ func NewSFURelay(logger logger.ContextLogger) *SFURelay {
 	return &SFURelay{logger: logger}
 }
 
-func newSharingDCSink(dc *webrtc.DataChannel, fps int) *sharingDCSink {
-	if fps <= 0 {
-		fps = defaultSharingFPS
-	}
+func newSharingDCSink(dc *webrtc.DataChannel) *sharingDCSink {
 	return &sharingDCSink{
-		dc: dc,
-		packetizer: rtp.NewPacketizer(sharingRTPMTU, sharingVP8PT, sharingStreamSSRC,
-			&codecs.VP8Payloader{EnablePictureID: true}, rtp.NewRandomSequencer(), sharingClockRate),
-		samples: uint32(sharingClockRate / fps),
+		dc:            dc,
+		ssrc:          rand.Uint32(),
+		sequence:      uint16(rand.Uint32()),
+		baseTimestamp: rand.Uint32(),
 	}
 }
 
 func (s *sharingDCSink) sendFrame(frame []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, pkt := range s.packetizer.Packetize(frame, s.samples) {
-		raw, err := pkt.Marshal()
+	now := time.Now()
+	if s.startedAt.IsZero() {
+		s.startedAt = now
+	}
+	timestamp := s.baseTimestamp + uint32(uint64(now.Sub(s.startedAt).Seconds()*sharingClockRate))
+	payloads := s.vp8Payloads(frame)
+	for i, payload := range payloads {
+		packet := rtp.Packet{
+			Header: rtp.Header{
+				Version:        2,
+				Marker:         i == len(payloads)-1,
+				PayloadType:    sharingVP8PT,
+				SequenceNumber: s.sequence,
+				Timestamp:      timestamp,
+				SSRC:           s.ssrc,
+			},
+			Payload: payload,
+		}
+		if err := packet.Header.SetExtension(sharingTransportSeqExtID, []byte{byte(s.sequence >> 8), byte(s.sequence)}); err != nil {
+			return err
+		}
+		s.sequence++
+		raw, err := packet.Marshal()
 		if err != nil {
-			continue
+			return err
 		}
 		if err := s.dc.Send(raw); err != nil {
 			return err
 		}
 	}
+	s.pictureID = (s.pictureID + 1) & sharingVP8PictureIDMask
+	s.tl0PicIdx++
 	return nil
+}
+
+func (s *sharingDCSink) vp8Payloads(frame []byte) [][]byte {
+	pictureID := []byte{byte(s.pictureID)}
+	pictureIDReserve := sharingVP8ShortPictureIDReserve
+	if s.pictureID >= sharingVP8PictureIDLimit {
+		pictureID = []byte{byte(s.pictureID>>8) | sharingVP8LongPictureID, byte(s.pictureID)}
+		pictureIDReserve = sharingVP8LongPictureIDReserve
+	}
+	chunkSize := sharingRTPMTU - 20 - (sharingVP8HeaderDefaultSize + pictureIDReserve + sharingVP8MetaReserve + 1)
+	var payloads [][]byte
+	for offset := 0; offset < len(frame); offset += chunkSize {
+		chunk := frame[offset:min(offset+chunkSize, len(frame))]
+		first := byte(sharingVP8Extended)
+		if offset == 0 {
+			first |= sharingVP8StartOfPartition
+		}
+		payload := append([]byte{first, sharingVP8ExtensionFields}, pictureID...)
+		payload = append(payload, s.tl0PicIdx, sharingVP8BaseTemporalLayer)
+		payload = append(payload, chunk...)
+		payloads = append(payloads, payload)
+	}
+	return payloads
 }
 
 func (r *SFURelay) AddSharingDataChannel() error {
@@ -103,7 +161,7 @@ func (r *SFURelay) AddSharingDataChannel() error {
 		return err
 	}
 	r.sharingDC = dc
-	sink := newSharingDCSink(dc, defaultSharingFPS)
+	sink := newSharingDCSink(dc)
 	keyframe := func() []byte {
 		return r.obf.EncodeKeepalive(0)
 	}
@@ -142,7 +200,8 @@ func (r *SFURelay) RemoveSharingDataChannel() {
 
 func (r *SFURelay) Init(iceServers []webrtc.ICEServer) error {
 	config := webrtc.Configuration{ICEServers: iceServers}
-	pubPC, err := NewPeerConnection(config, r.dialer, r.dnsRouter)
+	keyframeRequests := NewKeyframeRequestInterceptor()
+	pubPC, err := NewPeerConnection(config, r.dialer, r.dnsRouter, keyframeRequests)
 	if err != nil {
 		return err
 	}
@@ -170,6 +229,8 @@ func (r *SFURelay) Init(iceServers []webrtc.ICEServer) error {
 			if r.tun == nil {
 				r.logger.Debug("[relay] starting VP8 publish tunnel on pub PC connected")
 				r.tun = rtc.NewVP8DataTunnel(r.sampleTrack, r.obf, r.logger)
+				keyframeRequests.SetHandler(r.tun.RequestKeyframe)
+				r.tun.RequestKeyframe()
 				r.tun.Start(0, 0)
 				r.tunFired = false
 				r.mt = rtc.NewMultiTrackTunnel([]*rtc.VP8DataTunnel{r.tun})
@@ -354,66 +415,10 @@ func (r *SFURelay) Close() {
 }
 
 func (r *SFURelay) readTrack(track *webrtc.TrackRemote) {
-	if track.Codec().MimeType != webrtc.MimeTypeVP8 {
-		buf := make([]byte, common.UDPBufSize)
-		for {
-			if _, _, err := track.Read(buf); err != nil {
-				return
-			}
-		}
-	}
-	var vp8Pkt codecs.VP8Packet
-	var pkt rtp.Packet
-	var frameBuf []byte
-	var lastSeq uint16
-	var haveLastSeq bool
-	frameValid := false
-	var recvCount int
-	bufSz := r.readBufSize
-	if bufSz <= 0 {
-		bufSz = common.RTPBufSize
-	}
-	buf := make([]byte, bufSz)
-	for {
-		n, _, err := track.Read(buf)
-		if err != nil {
-			return
-		}
-		if pkt.Unmarshal(buf[:n]) != nil {
-			continue
-		}
-		if haveLastSeq && pkt.SequenceNumber != lastSeq+1 {
-			frameValid = false
-			frameBuf = frameBuf[:0]
-		}
-		lastSeq = pkt.SequenceNumber
-		haveLastSeq = true
-		vp8Payload, err := vp8Pkt.Unmarshal(pkt.Payload)
-		if err != nil {
-			frameValid = false
-			frameBuf = frameBuf[:0]
-			continue
-		}
-		if vp8Pkt.S == 1 {
-			frameBuf = frameBuf[:0]
-			frameValid = true
-		}
-		if !frameValid {
-			continue
-		}
-		frameBuf = append(frameBuf, vp8Payload...)
-		if !pkt.Marker {
-			continue
-		}
-		recvCount++
-		if recvCount <= 3 || recvCount%200 == 0 {
-			r.logger.Debug(fmt.Sprintf("[video] recv vp8 frame #%d %d bytes", recvCount, len(frameBuf)))
-		}
-		res := r.obf.Decode(frameBuf)
-		frameBuf = frameBuf[:0]
-		frameValid = false
+	common.ReadOrderedTrackWithBuffer(track, func(frame []byte) {
+		res := r.obf.Decode(frame)
 		if !res.HasFrame || res.SelfEcho {
-			continue
+			return
 		}
 		if res.PeerRestart {
 			r.logger.Info(fmt.Sprintf("[video] peer restart detected, new epoch=0x%08x", res.PeerEpoch))
@@ -423,10 +428,10 @@ func (r *SFURelay) readTrack(track *webrtc.TrackRemote) {
 			}
 		}
 		if res.Keepalive || len(res.Payload) == 0 {
-			continue
+			return
 		}
 		if r.tun != nil && r.tun.OnData != nil {
 			r.tun.OnData(res.Payload)
 		}
-	}
+	}, r.logger, "telemost-creator", r.readBufSize)
 }
